@@ -33,6 +33,18 @@ const PAGE_TYPE         = String((typeof window !== 'undefined' && window.PAGE_T
 const PARTNER_BRAND_CSV = String((typeof window !== 'undefined' && window.PARTNER_BRAND_CSV) || '').trim();
 const ALL_CHAINS_HIDE   = String((typeof window !== 'undefined' && window.ALL_CHAINS_HIDE) || '').trim().toLowerCase() === 'true';
 
+// FEATURED_FALLBACK 'general' (or 'true') is an opt-in for partner-group pages
+// whose group has no pharmacies of its own (an employer or health plan, e.g.
+// HealthOne / HO001). When that group returns no Tier-1 row, the featured
+// (starred) slots are filled from the general TPD001 list, exactly as on a
+// page with no group. Pages that do not set it keep the strict rule: no
+// partner Tier-1 in range, no pin. Read at search time so the page can set it
+// anywhere before the first search.
+function featuredFallbackToGeneral() {
+    const v = String((typeof window !== 'undefined' && window.FEATURED_FALLBACK) || '').trim().toLowerCase();
+    return v === 'general' || v === 'true';
+}
+
 // Does this pharmacy's name contain any of the partner's brand tokens?
 function isBrandMatch(pharmacy, brandCsv) {
     const name = (pharmacy?.Pharmacy?.Name || '').toUpperCase();
@@ -1521,10 +1533,19 @@ async function handleDrugSearch(drugName, dosage, form, quantity = 30) {
     // the partner has no pharmacy in range, so there is NO pin — we must not
     // surface a random cheap store (Brookshire). Only pages with no partner
     // group at all feature from the general TPD001 list.
+    //
+    // One opt-in exception: a page that sets window.FEATURED_FALLBACK (see
+    // featuredFallbackToGeneral) belongs to a group with no pharmacies of its
+    // own. If its group returns no Tier-1 row, feature from the general list
+    // the same way a no-group page does. If the group ever returns Tier-1 rows
+    // of its own, those win and the fallback is not used.
     let featuredPharmacies = [];
     let multipleGroupsPresent = false;
 
-    const featuredPool = usePartnerGroup ? (partnerPharmacies || []) : filteredPharmacies;
+    const partnerPool      = partnerPharmacies || [];
+    const partnerHasTier1  = partnerPool.some(p => p.Pharmacy?.Tier === '1');
+    const useGeneralPool   = !usePartnerGroup || (!partnerHasTier1 && featuredFallbackToGeneral());
+    const featuredPool     = useGeneralPool ? filteredPharmacies : partnerPool;
 
     const tier1        = featuredPool.filter(p => p.Pharmacy?.Tier === '1');
     const uniqueGroups = new Set(tier1.map(p => p.Pricing?.CostCalculatorRuleName || 'UNKNOWN'));
